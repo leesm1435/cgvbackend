@@ -489,6 +489,23 @@ app.get('/regions', (req, res) => {
   });
 });
 
+app.get('/theater', (req, res) => {
+  connection.query(
+    'SELECT * FROM theater ORDER BY theater_no DESC',
+    (err, result) => {
+      if (err) {
+        console.log('공지사항 조회 오류 : ', err);
+        return res.status(500).json({
+          err: 'DB 쿼리 오류'
+        });
+      }
+
+      res.json(result);
+    }
+  );
+});
+
+
 // 3. 선택한 지역의 극장 목록 조회
 app.get('/theaters/:region_no', (req, res) => {
   const { region_no } = req.params;
