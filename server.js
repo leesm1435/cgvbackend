@@ -1389,7 +1389,146 @@ app.put('/movie/:no', (req, res) => {
     );
   });
 });
+// ==================================================
+// 영화 삭제
+// ==================================================
 
+app.delete('/movie/:no', (req, res) => {
+  const { no } = req.params;
+
+  // 트랜잭션 시작
+  connection.beginTransaction((err) => {
+    if (err) {
+      console.log('영화 삭제 트랜잭션 오류:', err);
+      return res.status(500).json({
+        message: '영화 삭제 작업을 시작할 수 없습니다.'
+      });
+    }
+
+    // 1. 영화 존재 여부 확인
+    connection.query(
+      'SELECT no FROM movie WHERE no = ?',
+      [no],
+      (err, movieResult) => {
+        if (err) {
+          return connection.rollback(() => {
+            console.log(err);
+            res.status(500).json({
+              message: '영화 조회 실패'
+            });
+          });
+        }
+
+        if (movieResult.length === 0) {
+          return connection.rollback(() => {
+            res.status(404).json({
+              message: '삭제할 영화를 찾을 수 없습니다.'
+            });
+          });
+        }
+
+        // 2. 해당 영화의 예매 내역 확인
+        const bookingSql = `
+          SELECT b.booking_no
+          FROM booking b
+          JOIN screening s
+            ON b.screening_no = s.screening_no
+          WHERE s.movie_no = ?
+          LIMIT 1
+        `;
+
+        connection.query(
+          bookingSql,
+          [no],
+          (err, bookingResult) => {
+            if (err) {
+              return connection.rollback(() => {
+                console.log(err);
+                res.status(500).json({
+                  message: '예매 내역 확인 실패'
+                });
+              });
+            }
+
+            // 예매 내역이 있으면 삭제하지 않음
+            if (bookingResult.length > 0) {
+              return connection.rollback(() => {
+                res.status(400).json({
+                  message: '예매 내역이 존재하여 영화를 삭제할 수 없습니다.'
+                });
+              });
+            }
+
+            // 3. 영화 통계 삭제
+            connection.query(
+              'DELETE FROM movie_stats WHERE movie_no = ?',
+              [no],
+              (err) => {
+                if (err) {
+                  return connection.rollback(() => {
+                    console.log(err);
+                    res.status(500).json({
+                      message: '영화 통계 삭제 실패'
+                    });
+                  });
+                }
+
+                // 4. 상영 일정 삭제
+                connection.query(
+                  'DELETE FROM screening WHERE movie_no = ?',
+                  [no],
+                  (err) => {
+                    if (err) {
+                      return connection.rollback(() => {
+                        console.log(err);
+                        res.status(500).json({
+                          message: '상영 일정 삭제 실패'
+                        });
+                      });
+                    }
+
+                    // 5. 영화 삭제
+                    connection.query(
+                      'DELETE FROM movie WHERE no = ?',
+                      [no],
+                      (err, result) => {
+                        if (err) {
+                          return connection.rollback(() => {
+                            console.log(err);
+                            res.status(500).json({
+                              message: '영화 삭제 실패'
+                            });
+                          });
+                        }
+
+                        // 6. 삭제 완료
+                        connection.commit((err) => {
+                          if (err) {
+                            return connection.rollback(() => {
+                              console.log(err);
+                              res.status(500).json({
+                                message: '영화 삭제 저장 실패'
+                              });
+                            });
+                          }
+
+                          res.json({
+                            success: true,
+                            message: '영화가 삭제되었습니다.'
+                          });
+                        });
+                      }
+                    );
+                  }
+                );
+              }
+            );
+          }
+        );
+      }
+    );
+  });
+});
 // ==================================================
 // 극장 관리
 // ==================================================
