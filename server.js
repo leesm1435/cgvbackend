@@ -19,7 +19,7 @@ const connection = mysql.createConnection({
   host: 'database',
   user: 'root',
   password: '1234',
-  database: 'CGV'
+  database: 'cgv'
 });
 
 connection.connect((err) => {
