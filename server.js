@@ -4,6 +4,11 @@ const cors = require('cors');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 
+// 이미지 업로드 관련
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+
 const app = express();
 const port = 9070;
 const SECRET_KEY = 'test';
@@ -14,6 +19,74 @@ const SECRET_KEY = 'test';
 
 app.use(cors());
 app.use(express.json());
+
+// ==================================================
+// 영화 포스터 이미지 설정
+// ==================================================
+
+const uploadDir = path.join(
+  __dirname,
+  'public',
+  'images',
+  'movieposter'
+);
+
+// 이미지 폴더가 없으면 자동 생성
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+// 백엔드 이미지 접근 허용
+app.use(
+  '/images/movieposter',
+  express.static(uploadDir)
+);
+
+// ==================================================
+// Multer 설정
+// ==================================================
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadDir);
+  },
+
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+
+    const filename =
+      `movie_${Date.now()}_${Math.round(Math.random() * 1000000000)}${ext}`;
+
+    cb(null, filename);
+  }
+});
+
+const upload = multer({
+  storage,
+
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+      'image/webp'
+    ];
+
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('JPG, PNG, GIF, WEBP 이미지만 업로드할 수 있습니다.'));
+    }
+  },
+
+  limits: {
+    fileSize: 5 * 1024 * 1024
+  }
+});
+
+// ==================================================
+// MySQL 연결
+// ==================================================
 
 const connection = mysql.createConnection({
   host: 'database',
@@ -37,6 +110,51 @@ connection.connect((err) => {
 
 app.get('/', (req, res) => {
   res.json('Excused from backend');
+});
+
+// ==================================================
+// 영화 포스터 업로드
+// ==================================================
+
+app.post('/movie/upload-poster', (req, res) => {
+  upload.single('poster')(req, res, (err) => {
+    if (err) {
+      console.log('포스터 업로드 오류 : ', err);
+
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({
+            success: false,
+            message: '이미지 파일은 최대 5MB까지 업로드할 수 있습니다.'
+          });
+        }
+
+        return res.status(400).json({
+          success: false,
+          message: '이미지 업로드에 실패했습니다.'
+        });
+      }
+
+      return res.status(400).json({
+        success: false,
+        message: err.message || '이미지 업로드에 실패했습니다.'
+      });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: '포스터 이미지를 선택해주세요.'
+      });
+    }
+
+    res.status(201).json({
+      success: true,
+      message: '포스터 이미지 업로드 성공',
+      posterName: req.file.filename,
+      posterUrl: `/images/movieposter/${req.file.filename}`
+    });
+  });
 });
 
 // ==================================================
@@ -96,7 +214,7 @@ app.delete('/notice/:n_no', (req, res) => {
   connection.query(
     'DELETE FROM notice WHERE n_no = ?',
     [n_no],
-    (err, result) => {
+    (err) => {
       if (err) {
         console.log('공지사항 삭제 오류 : ', err);
         return res.status(500).json({
@@ -440,7 +558,7 @@ app.post('/login', (req, res) => {
 // 예매 페이지 API
 // ==================================================
 
-// 1. 영화 목록 조회
+// 영화 목록 조회
 app.get('/movies', (req, res) => {
   const sql = `
     SELECT
@@ -467,7 +585,7 @@ app.get('/movies', (req, res) => {
   });
 });
 
-// 2. 지역 목록 조회
+// 지역 목록 조회
 app.get('/regions', (req, res) => {
   const sql = `
     SELECT
@@ -489,8 +607,7 @@ app.get('/regions', (req, res) => {
   });
 });
 
-
-// 3. 선택한 지역의 극장 목록 조회
+// 선택한 지역의 극장 목록 조회
 app.get('/theaters/:region_no', (req, res) => {
   const { region_no } = req.params;
 
@@ -518,7 +635,7 @@ app.get('/theaters/:region_no', (req, res) => {
   });
 });
 
-// 4. 선택한 극장의 상영관 목록 조회
+// 선택한 극장의 상영관 목록 조회
 app.get('/auditoriums/:theater_no', (req, res) => {
   const { theater_no } = req.params;
 
@@ -545,7 +662,7 @@ app.get('/auditoriums/:theater_no', (req, res) => {
   });
 });
 
-// 5. 영화와 상영관의 상영 일정 조회
+// 영화와 상영관의 상영 일정 조회
 app.get('/screenings', (req, res) => {
   const { movie_no, auditorium_no } = req.query;
 
@@ -686,7 +803,6 @@ app.post('/bookings', (req, res) => {
           }
 
           // 예매 저장
-          // ticket_no는 기존 DB 자동 생성 설정을 사용
           const insertSql = `
             INSERT INTO booking (
               screening_no,
@@ -816,8 +932,8 @@ app.get('/bookings/:user_id', (req, res) => {
 });
 
 // ==================================================
-// 메인 화면: 영화별 실관람평, 누적관객수 (movie_stats 테이블)
-// /movie/:no 보다 위에 있어야 함
+// 영화 통계 조회
+// /movie/:no 보다 먼저 선언해야 함
 // ==================================================
 
 app.get('/movie/stats', (req, res) => {
@@ -1103,6 +1219,7 @@ app.post('/movie', (req, res) => {
 
 // ==================================================
 // 영화 상세 정보 조회
+// 기존 중복 라우트 2개를 하나로 통합
 // ==================================================
 
 app.get('/movie/:no', (req, res) => {
@@ -1162,36 +1279,45 @@ app.get('/movie/:no', (req, res) => {
 
         const selectedTheaters = [
           ...new Set(
-            screeningResult.map(item => Number(item.theater_no))
+            screeningResult.map((item) => Number(item.theater_no))
           )
         ];
 
         const selectedAuditoriums = [
           ...new Set(
-            screeningResult.map(item => Number(item.auditorium_no))
+            screeningResult.map((item) => Number(item.auditorium_no))
           )
         ];
 
         const selectedDates = [
           ...new Set(
-            screeningResult.map(item => item.screening_date)
+            screeningResult.map((item) => item.screening_date)
           )
         ];
 
         const selectedTimes = [
           ...new Set(
-            screeningResult.map(item => item.screening_time)
+            screeningResult.map((item) => item.screening_time)
           )
         ];
 
+        const movieWithSchedule = {
+          ...movie,
+          selectedTheaters,
+          selectedAuditoriums,
+          selectedDates,
+          selectedTimes
+        };
+
+        // 기존 res.data.movie 형식과
+        // res.data.movie_title 형식 모두 호환
         res.json({
-          movie: {
-            ...movie,
-            selectedTheaters,
-            selectedAuditoriums,
-            selectedDates,
-            selectedTimes
-          }
+          ...movie,
+          movie: movieWithSchedule,
+          selectedTheaters,
+          selectedAuditoriums,
+          selectedDates,
+          selectedTimes
         });
       }
     );
@@ -1389,6 +1515,7 @@ app.put('/movie/:no', (req, res) => {
     );
   });
 });
+
 // ==================================================
 // 영화 삭제
 // ==================================================
@@ -1396,7 +1523,6 @@ app.put('/movie/:no', (req, res) => {
 app.delete('/movie/:no', (req, res) => {
   const { no } = req.params;
 
-  // 트랜잭션 시작
   connection.beginTransaction((err) => {
     if (err) {
       console.log('영화 삭제 트랜잭션 오류:', err);
@@ -1450,7 +1576,6 @@ app.delete('/movie/:no', (req, res) => {
               });
             }
 
-            // 예매 내역이 있으면 삭제하지 않음
             if (bookingResult.length > 0) {
               return connection.rollback(() => {
                 res.status(400).json({
@@ -1491,7 +1616,7 @@ app.delete('/movie/:no', (req, res) => {
                     connection.query(
                       'DELETE FROM movie WHERE no = ?',
                       [no],
-                      (err, result) => {
+                      (err) => {
                         if (err) {
                           return connection.rollback(() => {
                             console.log(err);
@@ -1529,6 +1654,7 @@ app.delete('/movie/:no', (req, res) => {
     );
   });
 });
+
 // ==================================================
 // 극장 관리
 // ==================================================
@@ -1580,7 +1706,13 @@ app.post('/theater', (req, res) => {
 
 // 극장 수정
 app.put('/theater/:id', (req, res) => {
-  const { region_no, theater_name, theater_address, theater_tel } = req.body;
+  const {
+    region_no,
+    theater_name,
+    theater_address,
+    theater_tel
+  } = req.body;
+
   const { id } = req.params;
 
   if (
@@ -1645,7 +1777,10 @@ app.delete('/theater/:id', (req, res) => {
   );
 });
 
+// ==================================================
 // 예약된 좌석 조회
+// ==================================================
+
 app.get('/bookings/seats/:screening_no', (req, res) => {
   const { screening_no } = req.params;
 
@@ -1663,7 +1798,6 @@ app.get('/bookings/seats/:screening_no', (req, res) => {
       });
     }
 
-    // A1,B1,H2 형태의 좌석 데이터를 배열로 변환
     const reservedSeats = result
       .flatMap((item) => item.seat_no.split(','))
       .map((seat) => seat.trim());
@@ -1672,13 +1806,14 @@ app.get('/bookings/seats/:screening_no', (req, res) => {
   });
 });
 
-
+// ==================================================
 // 예매 취소
+// ==================================================
+
 app.delete('/bookings/:booking_no', (req, res) => {
   const { booking_no } = req.params;
   const { user_id } = req.body;
 
-  // 회원 아이디 확인
   if (!user_id) {
     return res.status(400).json({
       success: false,
@@ -1686,7 +1821,6 @@ app.delete('/bookings/:booking_no', (req, res) => {
     });
   }
 
-  // 해당 회원의 예매 내역만 삭제
   const sql = `
     DELETE FROM booking
     WHERE booking_no = ?
@@ -1706,7 +1840,6 @@ app.delete('/bookings/:booking_no', (req, res) => {
         });
       }
 
-      // 삭제된 예매가 없는 경우
       if (result.affectedRows === 0) {
         return res.status(404).json({
           success: false,
@@ -1722,7 +1855,6 @@ app.delete('/bookings/:booking_no', (req, res) => {
   );
 });
 
-
 // ==================================================
 // 서버 실행
 // ==================================================
@@ -1730,4 +1862,3 @@ app.delete('/bookings/:booking_no', (req, res) => {
 app.listen(port, () => {
   console.log(`Listening on port ${port}`);
 });
-
