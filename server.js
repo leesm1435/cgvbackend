@@ -570,7 +570,7 @@ app.get('/movies', (req, res) => {
       movie_runtime,
       movie_release
     FROM movie
-    ORDER BY no
+    ORDER BY no esc 
   `;
 
   connection.query(sql, (err, result) => {
@@ -963,7 +963,7 @@ app.get('/movie/stats', (req, res) => {
 
 app.get('/movie', (req, res) => {
   connection.query(
-    'SELECT * FROM movie',
+    'SELECT * FROM movie ORDER BY no desc',
     (err, result) => {
       if (err) {
         console.log('영화 목록 조회 오류 : ', err);
